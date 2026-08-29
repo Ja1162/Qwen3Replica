@@ -26,8 +26,7 @@ class SWIGLU(nn.Module):
 # claimed the re-centering step in LayerNorm
 # was doing very little work, and that most 
 # of LayerNorm's benefit came from the re-scaling.
-# If true, you can drop the mean subtraction
-# — saving compute — with essentially no loss in quality.
+# If true, you can drop the mean subtraction, saving compute, with essentially no loss in quality.
 # Empirically that claim held up. RMSNorm matches 
 # LayerNorm's downstream performance and is faster.
 # Llama, Mistral, Qwen, DeepSeek all use it now.
@@ -41,40 +40,8 @@ class RMSNorm(nn.Module):
     rms = (x.pow(2).mean(dim=-1,keepdim=True)+self.eps).sqrt()
     return (x/(rms)) * self.weight
 
-# class RoPE(nn.Module):
-#   def __init__(self,n_embd):
-#     super().__init__()
-#     self.theta
-#   def forward(self,x):
-#     return x
 
-# def build_rope_cache(seq_len, d_head, base=10000, device="cpu"):
 
-#     k = torch.arange(0, d_head, 2, device=device).float()
-
-#     theta = base ** (-k / d_head)                        # [d_head // 2]
-
-#     positions = torch.arange(seq_len, device=device).float()
-
-#     angles = positions[:, None] * theta[None, :]         # [seq_len, d_head // 2]
-
-#     return torch.cos(angles), torch.sin(angles)
-
-# def apply_rope(q, cos_table, sin_table):
-
-#     # q: [batch, n_heads, seq_len, d_head]
-
-#     q_a = q[..., 0::2]
-
-#     q_b = q[..., 1::2]
-
-#     q_a_rot = q_a * cos_table - q_b * sin_table
-
-#     q_b_rot = q_a * sin_table + q_b * cos_table
-
-#     q_rot = torch.stack([q_a_rot, q_b_rot], dim=-1)
-
-#     return q_rot.flatten(-2)
 def build_rope_cache(T,d_head,base = 10000,device="cpu"):
     k = torch.arange(0,d_head,2,device=device).float()
     theta = base ** (-k / d_head) # [d_head//2]
@@ -105,47 +72,20 @@ def apply_rope(q, cos_table, sin_table):
 # flatten(-2) does exactly that. It merges the last two axes into one. Shape goes from [B, H, T, d_head//2, 2] 
 # to [B, H, T, d_head//2 * 2] = [B, H, T, d_head]. The contents get read out in memory order:
 # flattened[b, h, m, :] = [a0_rot, b0_rot, a1_rot, b1_rot]
-    return q_rot.flatten(-2)
-
-
 
 #   stack puts even and odd back into pairs along a new last dimension.
 #  flatten merges them into the interleaved order. q_rot[..., 0]
 #  is now q_a_rot[..., 0], q_rot[..., 1] is q_b_rot[..., 0], q_rot[..., 2]
 #  is q_a_rot[..., 1], and so on.
+    return q_rot.flatten(-2)
 
 
 
 
 
 
-# def apply_rope(x,m,d_head):
-#     #  (B,nh, T, hs)
-#     B, nh, T, d_head = x.shape
-#     # x is a 1D vector of length d_head (say 64)
-#     # m is a scalar integer (the token's position)
-#     # returns a rotated 1D vector of the same length
-#     # ook back at the rotation formula (x_new = x cos - y sin, 
-#     # y_new = x sin + y cos) and at the frequency formula 
-#     # (θ_k = base^(-2k/d_head), with base = 10000).
 
-#     hmm = torch.arange(0,T)
-#     for k in range(d_head//2):
-#       a = x[2*k]
-#       b = x[2*k+1]
-#       ok = 10000**((-1)*2*k/d_head)
-#       angle = ok*m
 
-#        # apply the 2D rotation formula
-       
-
-#       a_new = a * torch.cos(angle) - b*torch.sin(angle)
-#       b_new = a * torch.sin(angle) + b*torch.cos(angle)
-
-#       x[2*k] = a_new
-#       x[2*k+1]=b_new
-
-#     return x
 
 
 class CausalSelfAttention(nn.Module):
@@ -210,17 +150,6 @@ class CausalSelfAttention(nn.Module):
 
 
 
-    # Recall why we scale attention scores by 1/√d_head: 
-    # dot products grow with dimension, softmax saturates, 
-    # gradients die. That scaling assumes Q and K have variance ~1. 
-    # But during training, especially long training, Q and K norms 
-    # drift — some heads' Q vectors get very large, some get very small.
-    # When they grow, the pre-softmax scores blow up even with the 1/√d_head
-    #  scaling, and softmax saturates anyway. Attention becomes brittle.
-    # QK-Norm fixes this by explicitly renormalizing Q and K to unit 
-    # RMS before the dot product. No matter what the projections do, 
-    # Q and K are always at controlled scale. The 1/√d_head scaling
-    # then does exactly what it was designed for.
 
     k = self.knorm(apply_rope(k,self.cos_table,self.sin_table))
     q = self.qnorm(apply_rope(q,self.cos_table,self.sin_table))
@@ -300,18 +229,6 @@ class MLP(nn.Module):
     x=self.c_proj(x)
     return x
 
-# class SwiGLUMLP(nn.Module):
-#     def __init__(self, config):
-#         super().__init__()
-#         hidden = int(config.n_embd * 8/3)  # ~2.67x, matches param count of 4x GELU
-#         # round to multiple of 64 for tensor core alignment
-#         hidden = 64 * ((hidden + 63) // 64)
-#         self.w_gate = nn.Linear(config.n_embd, hidden, bias=False)
-#         self.w_up   = nn.Linear(config.n_embd, hidden, bias=False)
-#         self.w_down = nn.Linear(hidden, config.n_embd, bias=False)
-#         self.w_down.NANOGPT_SCALE_INIT = 1
-#     def forward(self, x):
-#         return self.w_down(F.silu(self.w_gate(x)) * self.w_up(x))
 
 class Block(nn.Module):
 
@@ -359,7 +276,7 @@ class GPT(nn.Module):
       # 1/sqrt(d) where d is the input dimension. This is Xavier/Kaiming initialization theory. 0.02 ~ of this value
       std=0.02
       if hasattr(module,"NANOGPT_SCALE_INIT"):
-        # The math — why sqrt(2 × n_layer)
+        # The math: why sqrt(2 × n_layer)
         # The residual stream is a sum:
         # x_final = x_0 + attn_contribution_1 + mlp_contribution_1 + attn_contribution_2 + mlp_contribution_2 + ...
         # For n_layer transformer blocks, that's 2 × n_layer separate contributions getting added together (attn + mlp per block).
@@ -434,59 +351,7 @@ class GPT(nn.Module):
 
 
 
-#   @classmethod
-#   def from_pretrained(cls, model_type):
-#         """Loads pretrained GPT-2 model weights from huggingface"""
-#         assert model_type in {'gpt2', 'gpt2-medium', 'gpt2-large', 'gpt2-xl'}
 
-#         print("loading weights from pretrained gpt: %s" % model_type)
-
-#         # n_layer, n_head and n_embd are determined from model_type
-#         config_args = {
-#             'gpt2':         dict(n_layer=12, n_head=12, n_embd=768),  # 124M params
-#             'gpt2-medium':  dict(n_layer=24, n_head=16, n_embd=1024), # 350M params
-#             'gpt2-large':   dict(n_layer=36, n_head=20, n_embd=1280), # 774M params
-#             'gpt2-xl':      dict(n_layer=48, n_head=25, n_embd=1600), # 1558M params
-#         }[model_type]
-#         config_args['vocab_size'] = 50257 # always 50257 for GPT model checkpoints
-#         config_args['block_size'] = 1024 # always 1024 for GPT model checkpoints
-#         # create a from-scratch initialized minGPT model
-#         config = GPTConfig(**config_args)
-#         model = GPT(config)
-#         sd = model.state_dict()
-#         sd_keys = sd.keys()
-#         sd_keys = [k for k in sd_keys if not k.endswith('.attn.bias')] # discard this mask / buffer, not a param
-
-#         # init a huggingface/transformers model
-#         model_hf = GPT2LMHeadModel.from_pretrained(model_type)
-#         sd_hf = model_hf.state_dict()
-
-
-#         # copy while ensuring all of the parameters are aligned and match in names and shapes
-#         sd_keys_hf = sd_hf.keys()
-#         sd_keys_hf = [k for k in sd_keys_hf if not k.endswith('.attn.masked_bias')] # ignore these, just a buffer
-#         sd_keys_hf = [k for k in sd_keys_hf if not k.endswith('.attn.bias')] # same, just the mask (buffer)
-
-
-#         # # Find the extra key
-#         # print(set(sd_keys) - set(sd_keys_hf))
-#         transposed = ['attn.c_attn.weight', 'attn.c_proj.weight', 'mlp.c_fc.weight', 'mlp.c_proj.weight']
-#         # basically the openai checkpoints use a "Conv1D" module, but we only want to use a vanilla Linear
-#         # this means that we have to transpose these weights when we import them
-#         assert len(sd_keys_hf) == len(sd_keys), f"mismatched keys: {len(sd_keys_hf)} != {len(sd_keys)}"
-#         for k in sd_keys_hf:
-#             if any(k.endswith(w) for w in transposed):
-#                 # special treatment for the Conv1D weights we need to transpose
-#                 assert sd_hf[k].shape[::-1] == sd[k].shape
-#                 with torch.no_grad():
-#                     sd[k].copy_(sd_hf[k].t())
-#             else:
-#                 # vanilla copy over the other parameters
-#                 assert sd_hf[k].shape == sd[k].shape
-#                 with torch.no_grad():
-#                     sd[k].copy_(sd_hf[k])
-
-#         return model
   def configure_optimizers(self,weight_decay,learning_rate, device):
     # Start with all of the candidate parameters that rquire grad
     param_dict = {pn:p for pn, p in self.named_parameters()}
